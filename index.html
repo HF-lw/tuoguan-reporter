@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>托管学员每日记录</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f5f5f5;
+            margin: 0;
+            padding: 16px;
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 500px;
+            margin: 0 auto;
+        }
+        h1 {
+            text-align: center;
+            color: #333;
+            font-size: 20px;
+            margin-bottom: 16px;
+        }
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+        }
+        label {
+            display: block;
+            margin-bottom: 6px;
+            color: #666;
+            font-size: 14px;
+        }
+        input, textarea {
+            width: 100%;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            font-size: 16px;
+            outline: none;
+            transition: border-color 0.2s;
+            font-family: inherit;
+        }
+        input:focus, textarea:focus {
+            border-color: #4a90d9;
+        }
+        textarea {
+            min-height: 70px;
+            resize: vertical;
+        }
+        .btn {
+            width: 100%;
+            padding: 12px;
+            border: none;
+            border-radius: 8px;
+            font-size: 15px;
+            font-weight: 500;
+            cursor: pointer;
+            margin-top: 8px;
+        }
+        .btn-primary {
+            background: #4a90d9;
+            color: white;
+        }
+        .btn-secondary {
+            background: #67c23a;
+            color: white;
+        }
+        .btn-outline {
+            background: white;
+            color: #666;
+            border: 1px solid #ddd;
+            margin-top: 8px;
+        }
+        .student-list {
+            margin-top: 12px;
+        }
+        .student-item {
+            background: #f9f9f9;
+            padding: 10px;
+            border-radius: 8px;
+            margin-bottom: 8px;
+            position: relative;
+        }
+        .student-name {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 4px;
+            font-size: 15px;
+        }
+        .student-content {
+            color: #666;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        .student-delete {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+            color: #999;
+            background: none;
+            border: none;
+            font-size: 18px;
+            cursor: pointer;
+            padding: 4px 8px;
+            line-height: 1;
+        }
+        .result-area {
+            background: #f0f7ff;
+            border: 1px solid #d0e8ff;
+            border-radius: 8px;
+            padding: 14px;
+            margin-top: 12px;
+            display: none;
+            word-break: break-all;
+        }
+        .result-area.show {
+            display: block;
+        }
+        .result-text {
+            white-space: pre-wrap;
+            font-size: 14px;
+            line-height: 1.6;
+            color: #333;
+        }
+        .status {
+            text-align: center;
+            padding: 10px;
+            color: #67c23a;
+            font-size: 14px;
+            margin-bottom: 10px;
+        }
+        .status.error {
+            color: #f56c6c;
+        }
+        .empty-tip {
+            text-align: center;
+            color: #999;
+            padding: 30px 0;
+            font-size: 13px;
+        }
+        .loading {
+            color: #666;
+        }
+        .loading::after {
+            content: '';
+            animation: dots 1s steps(4, end) infinite;
+        }
+        @keyframes dots {
+            0%, 20% { content: '.'; }
+            40% { content: '..'; }
+            60%, 100% { content: '...'; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>托管学员每日记录</h1>
+
+        <div class="card" id="inputCard">
+            <div>
+                <label>学员姓名</label>
+                <input type="text" id="nameInput" placeholder="请输入学员姓名" autocomplete="off">
+            </div>
+            <div style="margin-top: 12px;">
+                <label>今日学习情况（可简写）</label>
+                <textarea id="contentInput" placeholder="如：语文作业完成，数学计算题有进步"></textarea>
+            </div>
+            <button class="btn btn-primary" onclick="addStudent()">添加学员</button>
+        </div>
+
+        <div class="card">
+            <label>已记录的学员 (<span id="count">0</span>人)</label>
+            <div class="student-list" id="studentList">
+                <div class="empty-tip">暂无记录</div>
+            </div>
+            <button class="btn btn-secondary" onclick="polishReport()" id="generateBtn" style="display:none;">AI 润色并复制</button>
+            <button class="btn btn-outline" onclick="copyRaw()" id="copyRawBtn" style="display:none;">复制原始记录</button>
+            <button class="btn btn-outline" onclick="clearAll()" id="clearBtn" style="display:none;">清空全部</button>
+        </div>
+
+        <div class="result-area" id="resultArea">
+            <div class="status" id="statusMsg"></div>
+            <div class="result-text" id="resultText"></div>
+        </div>
+    </div>
+
+    <script>
+        // 硅基流动 API 配置
+        const API_KEY = "sk-flzlsviqurmubibmgejytxlebjndjrvjqfcrnvndodimhqsx";
+        const API_URL = "https://api.siliconflow.cn/v1/chat/completions";
+        const MODEL = "Qwen/Qwen2.5-7B-Instruct";
+
+        let students = [];
+
+        function saveToLocal() {
+            localStorage.setItem('tuoguan_students', JSON.stringify(students));
+        }
+
+        function loadFromLocal() {
+            const saved = localStorage.getItem('tuoguan_students');
+            if (saved) {
+                students = JSON.parse(saved);
+                renderList();
+            }
+        }
+
+        function addStudent() {
+            const name = document.getElementById('nameInput').value.trim();
+            const content = document.getElementById('contentInput').value.trim();
+
+            if (!name) {
+                alert('请输入学员姓名');
+                return;
+            }
+            if (!content) {
+                alert('请输入学习情况');
+                return;
+            }
+
+            students.push({ name, content, time: new Date().toLocaleTimeString() });
+            saveToLocal();
+            renderList();
+
+            document.getElementById('nameInput').value = '';
+            document.getElementById('contentInput').value = '';
+            document.getElementById('nameInput').focus();
+        }
+
+        function deleteStudent(index) {
+            if (confirm('确定删除 ' + students[index].name + ' 的记录吗？')) {
+                students.splice(index, 1);
+                saveToLocal();
+                renderList();
+            }
+        }
+
+        function clearAll() {
+            if (students.length === 0) return;
+            if (confirm('确定清空所有记录吗？')) {
+                students = [];
+                saveToLocal();
+                renderList();
+                document.getElementById('resultArea').classList.remove('show');
+            }
+        }
+
+        function renderList() {
+            const list = document.getElementById('studentList');
+            const count = document.getElementById('count');
+            const generateBtn = document.getElementById('generateBtn');
+            const copyRawBtn = document.getElementById('copyRawBtn');
+            const clearBtn = document.getElementById('clearBtn');
+
+            count.textContent = students.length;
+
+            if (students.length === 0) {
+                list.innerHTML = '<div class="empty-tip">暂无记录</div>';
+                generateBtn.style.display = 'none';
+                copyRawBtn.style.display = 'none';
+                clearBtn.style.display = 'none';
+                return;
+            }
+
+            list.innerHTML = students.map((s, i) => `
+                <div class="student-item">
+                    <button class="student-delete" onclick="deleteStudent(${i})">×</button>
+                    <div class="student-name">${escapeHtml(s.name)}</div>
+                    <div class="student-content">${escapeHtml(s.content)}</div>
+                </div>
+            `).join('');
+
+            generateBtn.style.display = 'block';
+            copyRawBtn.style.display = 'block';
+            clearBtn.style.display = 'block';
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function copyRaw() {
+            let report = '今日学习情况汇总：\n\n';
+            students.forEach(s => {
+                report += `${s.name}：${s.content}\n\n`;
+            });
+
+            copyToClipboard(report, '已复制原始记录，去微信粘贴吧！');
+        }
+
+        async function polishReport() {
+            if (students.length === 0) {
+                alert('请先添加学员记录');
+                return;
+            }
+
+            const resultArea = document.getElementById('resultArea');
+            const statusMsg = document.getElementById('statusMsg');
+            const resultText = document.getElementById('resultText');
+
+            resultArea.classList.add('show');
+            statusMsg.className = 'status';
+            statusMsg.textContent = 'AI 正在润色汇报...';
+            resultText.textContent = '';
+
+            // 构建提示词
+            let prompt = "请把以下托管学员的每日学习记录整理成一段连贯、专业的汇报文字。要求：\n1. 不偏离原意\n2. 语言流畅自然\n3. 适合汇报给机构\n4. 不要添加虚构内容\n5. 每句话以学员姓名开头（如：小明今日...）\n\n学员记录：\n";
+
+            for (const s of students) {
+                prompt += `- ${s.name}：${s.content}\n`;
+            }
+
+            prompt += "\n请直接输出整理后的汇报文字，150字以内，不要添加额外解释。";
+
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${API_KEY}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        model: MODEL,
+                        messages: [{ role: "user", content: prompt }],
+                        max_tokens: 1024,
+                        temperature: 0.7
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.error) {
+                    throw new Error(data.error.message || 'API 错误');
+                }
+
+                const polished = data.choices[0].message.content;
+
+                statusMsg.className = 'status';
+                statusMsg.textContent = '✓ 润色完成，已复制到剪贴板！';
+                resultText.textContent = polished;
+
+                copyToClipboard(polished, '');
+
+            } catch (error) {
+                statusMsg.className = 'status error';
+                statusMsg.textContent = '润色失败: ' + error.message;
+            }
+
+            resultArea.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function copyToClipboard(text, successMsg) {
+            navigator.clipboard.writeText(text).then(() => {
+                if (successMsg) alert(successMsg);
+            }).catch(() => {
+                const textarea = document.createElement('textarea');
+                textarea.value = text;
+                document.body.appendChild(textarea);
+                textarea.select();
+                document.execCommand('copy');
+                document.body.removeChild(textarea);
+                if (successMsg) alert(successMsg);
+            });
+        }
+
+        loadFromLocal();
+
+        document.getElementById('contentInput').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                addStudent();
+            }
+        });
+
+        // 回车也能提交姓名
+        document.getElementById('nameInput').addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                document.getElementById('contentInput').focus();
+            }
+        });
+    </script>
+</body>
+</html>
