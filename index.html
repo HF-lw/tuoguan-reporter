@@ -182,7 +182,7 @@
             <div class="student-list" id="studentList">
                 <div class="empty-tip">暂无记录</div>
             </div>
-            <button class="btn btn-secondary" onclick="polishReport()" id="generateBtn" style="display:none;">AI 润色并复制</button>
+            <button class="btn btn-secondary" onclick="polishOneStudent()" id="generateBtn" style="display:none;">润色当前学员 (1人)</button>
             <button class="btn btn-outline" onclick="copyRaw()" id="copyRawBtn" style="display:none;">复制原始记录</button>
             <button class="btn btn-outline" onclick="clearAll()" id="clearBtn" style="display:none;">清空全部</button>
         </div>
@@ -200,6 +200,7 @@
         const MODEL = "Qwen/Qwen2.5-7B-Instruct";
 
         let students = [];
+        let curPolishIndex = 0;
 
         function saveToLocal() {
             localStorage.setItem('tuoguan_students', JSON.stringify(students));
@@ -237,6 +238,13 @@
 
         function deleteStudent(index) {
             if (confirm('确定删除 ' + students[index].name + ' 的记录吗？')) {
+                // 调整润色索引
+                if (index < curPolishIndex) {
+                    curPolishIndex--;
+                } else if (index === curPolishIndex) {
+                    // 删除当前润色的学生，保持索引位置（会自动指向下一个或末尾）
+                }
+
                 students.splice(index, 1);
                 saveToLocal();
                 renderList();
@@ -247,6 +255,7 @@
             if (students.length === 0) return;
             if (confirm('确定清空所有记录吗？')) {
                 students = [];
+                curPolishIndex = 0;
                 saveToLocal();
                 renderList();
                 document.getElementById('resultArea').classList.remove('show');
@@ -281,6 +290,7 @@
             generateBtn.style.display = 'block';
             copyRawBtn.style.display = 'block';
             clearBtn.style.display = 'block';
+            updatePolishButton();
         }
 
         function escapeHtml(text) {
@@ -298,11 +308,36 @@
             copyToClipboard(report, '已复制原始记录，去微信粘贴吧！');
         }
 
-        async function polishReport() {
+        function updatePolishButton() {
+            const btn = document.getElementById('generateBtn');
+            const total = students.length;
+            const remaining = total - curPolishIndex;
+
+            if (remaining <= 0) {
+                btn.textContent = `润色完成 (已全部润色)`;
+                btn.disabled = true;
+            } else {
+                btn.textContent = `润色当前学员 (${remaining}人待润色)`;
+                btn.disabled = false;
+            }
+        }
+
+        async function polishOneStudent() {
             if (students.length === 0) {
                 alert('请先添加学员记录');
                 return;
             }
+
+            if (curPolishIndex >= students.length) {
+                if (confirm('所有学员已润色完成，是否重置从头开始？')) {
+                    curPolishIndex = 0;
+                    updatePolishButton();
+                    polishOneStudent();
+                }
+                return;
+            }
+
+            const currentStudent = students[curPolishIndex];
 
             const resultArea = document.getElementById('resultArea');
             const statusMsg = document.getElementById('statusMsg');
@@ -310,17 +345,21 @@
 
             resultArea.classList.add('show');
             statusMsg.className = 'status';
-            statusMsg.textContent = 'AI 正在润色汇报...';
+            statusMsg.textContent = `AI 正在润色 ${currentStudent.name} 的汇报...`;
             resultText.textContent = '';
 
-            // 构建提示词
-            let prompt = "请把以下托管学员的每日学习记录整理成一段连贯、专业的汇报文字。要求：\n1. 不偏离原意\n2. 语言流畅自然\n3. 适合汇报给机构\n4. 不要添加虚构内容\n5. 每句话以学员姓名开头（如：小明今日...）\n\n学员记录：\n";
+            // 构建提示词 - 只针对单个学生
+            let prompt = `请把以下托管学员的每日学习记录整理成一段连贯、专业的汇报文字。要求：
+1. 不偏离原意
+2. 语言流畅自然
+3. 适合汇报给机构
+4. 不要添加虚构内容
+5. 以学员姓名开头（如：小明今日...）
 
-            for (const s of students) {
-                prompt += `- ${s.name}：${s.content}\n`;
-            }
+学员记录：
+- ${currentStudent.name}：${currentStudent.content}
 
-            prompt += "\n请直接输出整理后的汇报文字，150字以内，不要添加额外解释。";
+请直接输出整理后的汇报文字，80字以内，不要添加额外解释。`;
 
             try {
                 const response = await fetch(API_URL, {
@@ -346,10 +385,25 @@
                 const polished = data.choices[0].message.content;
 
                 statusMsg.className = 'status';
-                statusMsg.textContent = '✓ 润色完成，已复制到剪贴板！';
+                statusMsg.textContent = `✓ ${currentStudent.name} 润色完成，已复制到剪贴板！`;
                 resultText.textContent = polished;
 
                 copyToClipboard(polished, '');
+
+                // 自动移动到下一个学生
+                curPolishIndex++;
+                updatePolishButton();
+
+                // 如果还有学生，询问是否继续润色下一个
+                if (curPolishIndex < students.length) {
+                    setTimeout(() => {
+                        if (confirm(`是否继续润色下一位学员 ${students[curPolishIndex].name}？`)) {
+                            polishOneStudent();
+                        }
+                    }, 500);
+                } else {
+                    alert('所有学员已润色完成！');
+                }
 
             } catch (error) {
                 statusMsg.className = 'status error';
